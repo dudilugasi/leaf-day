@@ -1,0 +1,737 @@
+<title>Leaf Day</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Work+Sans:wght@400;600;700&display=swap">
+<style>
+/* One-screen yard: quiet HUD strip on top, scaled canvas yard filling the rest, soft toasts instead of hard round breaks */
+:root {
+  --bg: #13201a;
+  --panel: #1d3127;
+  --line: #2f4a3b;
+  --ink: #f3e9d6;
+  --muted: #a9b9a8;
+  --leaf: #f08a24;
+  --good: #8fd16a;
+  --display: "Bowlby One", "Arial Black", Impact, sans-serif;
+  --body: "Work Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--body);
+  display: flex; flex-direction: column; overflow: hidden;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 10px;
+  box-sizing: border-box; gap: 10px;
+  user-select: none; -webkit-user-select: none;
+}
+.hud { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+.brand { font-family: var(--display); font-size: 1.35rem; letter-spacing: .02em; color: var(--leaf); margin-right: auto; line-height: 1; }
+.stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat b { font-size: .66rem; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); font-weight: 600; }
+.stat span { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bar { width: 130px; height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; margin-top: 4px; }
+.bar i { display: block; height: 100%; background: var(--leaf); width: 0; transition: width .3s; }
+.toggles { display: flex; gap: 8px; }
+.iconbtn { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: 600 .8rem var(--body); padding: 7px 10px; cursor: pointer; }
+.iconbtn[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+.iconbtn:focus-visible, .btn:focus-visible { outline: 2px solid var(--leaf); outline-offset: 2px; }
+.stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; }
+canvas { display: block; touch-action: none; cursor: crosshair; }
+.toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(19,32,26,.88); border: 1px solid var(--line); border-radius: 20px; padding: 7px 16px; font-weight: 600; font-size: .9rem; pointer-events: none; transition: opacity .6s; white-space: nowrap; }
+.toast.fade { opacity: 0; }
+.overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10,18,14,.5); border-radius: 10px; padding: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 26px 28px; max-width: 430px; width: 100%; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+.card h1 { font-family: var(--display); font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1; margin: 0; color: var(--leaf); text-wrap: balance; font-weight: 400; }
+.card p { margin: 0; line-height: 1.55; }
+.card .small { color: var(--muted); font-size: .88rem; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: .9rem; align-items: center; }
+kbd { font: 600 .75rem var(--body); background: var(--bg); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 2px 6px; white-space: nowrap; }
+.btn { align-self: flex-start; font: 400 1.05rem var(--display); letter-spacing: .03em; background: var(--leaf); color: #2a1206; border: 0; border-radius: 10px; padding: 12px 22px; cursor: pointer; }
+.btn:hover { background: #ffa040; }
+@media (prefers-reduced-motion: reduce) { .bar i, .toast { transition: none; } }
+@media (max-width: 560px) { .bar { width: 80px; } .brand { font-size: 1.1rem; width: 100%; } }
+</style>
+
+<header class="hud">
+  <div class="brand">Leaf Day</div>
+  <div class="stat"><b>Yard</b><span id="hLevel">1</span></div>
+  <div class="stat"><b>Lawn clear</b><span id="hClean">0%</span><div class="bar"><i id="cleanBar"></i></div></div>
+  <div class="stat"><b>Leaves bagged</b><span id="hBagged">0</span></div>
+  <div class="toggles">
+    <button class="iconbtn" id="musicBtn" type="button" aria-pressed="true">Music</button>
+    <button class="iconbtn" id="sfxBtn" type="button" aria-pressed="true">Sounds</button>
+  </div>
+</header>
+
+<main class="stage" id="stage">
+  <canvas id="yard"></canvas>
+  <div class="toast fade" id="toast"></div>
+  <div class="overlay" id="overlay">
+    <div class="card" id="card"></div>
+  </div>
+</main>
+
+<script>
+(() => {
+const cv = document.getElementById('yard');
+const ctx = cv.getContext('2d');
+const stage = document.getElementById('stage');
+const overlay = document.getElementById('overlay');
+const card = document.getElementById('card');
+const toastEl = document.getElementById('toast');
+const $ = id => document.getElementById(id);
+
+const LEAF_COLORS = ['#d9481f', '#e8902a', '#f2c230', '#a83a1a', '#c06a24', '#b8902a'];
+const FENCE = 16;
+const BLOW_RANGE = 230, BLOW_CONE = Math.cos(26 * Math.PI / 180);
+const CLEAN_AT = .95;
+const W = 860, H = 680;
+const C = .9, S = .45;
+const SPR = {"p_S_0":[0,0,79,125,42,116,0.7],"p_S_1":[81,0,79,127,42,118,0.7],"p_S_2":[162,0,78,126,48,116,0.7],"p_S_3":[242,0,78,123,39,114,0.7],"p_SE_0":[322,0,84,128,49,119,0.7],"p_SE_1":[408,0,88,129,45,120,0.7],"p_SE_2":[498,0,99,125,41,115,0.7],"p_SE_3":[599,0,86,128,50,119,0.7],"p_E_0":[687,0,95,130,41,120,0.7],"p_E_1":[784,0,98,125,41,116,0.7],"p_E_2":[884,0,98,126,41,117,0.7],"p_E_3":[0,132,98,127,38,118,0.7],"p_N_0":[100,132,78,130,38,120,0.7],"p_N_1":[180,132,78,131,47,122,0.7],"p_N_2":[260,132,78,130,48,120,0.7],"p_N_3":[340,132,80,130,45,120,0.7],"p_NW_0":[422,132,92,127,43,118,0.7],"p_NW_1":[516,132,95,125,41,116,0.7],"p_NW_2":[613,132,94,127,50,118,0.7],"p_NW_3":[709,132,97,127,45,118,0.7],"p_W_0":[808,132,100,126,58,117,0.7],"p_W_1":[910,132,97,124,53,115,0.7],"p_W_2":[0,265,98,126,55,117,0.7],"p_W_3":[100,265,100,125,58,116,0.7],"leaf0_0":[202,265,56,61,28,30,0.4],"leaf0_1":[260,265,51,50,25,25,0.4],"leaf0_2":[313,265,62,45,31,23,0.4],"leaf0_3":[377,265,49,50,24,25,0.4],"leaf0_4":[428,265,52,57,26,29,0.4],"leaf0_5":[482,265,50,52,25,26,0.4],"leaf0_6":[534,265,58,44,29,22,0.4],"leaf0_7":[594,265,50,52,25,26,0.4],"leaf1_0":[646,265,56,60,28,30,0.4],"leaf1_1":[704,265,53,50,26,25,0.4],"leaf1_2":[759,265,62,46,31,23,0.4],"leaf1_3":[823,265,50,49,25,25,0.4],"leaf1_4":[875,265,52,58,26,29,0.4],"leaf1_5":[929,265,50,50,25,25,0.4],"leaf1_6":[0,393,58,44,29,22,0.4],"leaf1_7":[60,393,51,50,26,25,0.4],"leaf2_0":[113,393,57,61,28,31,0.4],"leaf2_1":[172,393,52,50,26,25,0.4],"leaf2_2":[226,393,60,46,30,23,0.4],"leaf2_3":[288,393,50,50,25,25,0.4],"leaf2_4":[340,393,52,57,26,29,0.4],"leaf2_5":[394,393,50,50,25,25,0.4],"leaf2_6":[446,393,58,44,29,22,0.4],"leaf2_7":[506,393,51,51,26,26,0.4],"leaf3_0":[559,393,40,57,20,28,0.4],"leaf3_1":[601,393,46,48,23,24,0.4],"leaf3_2":[649,393,59,34,29,17,0.4],"leaf3_4":[710,393,36,55,18,27,0.4],"leaf3_7":[748,393,44,48,22,24,0.4],"leaf4_0":[794,393,40,58,20,29,0.4],"leaf4_1":[836,393,49,48,25,24,0.4],"leaf4_2":[887,393,61,34,30,17,0.4],"leaf4_3":[950,393,45,46,22,23,0.4],"leaf3_3":[0,456,47,41,23,21,0.4],"leaf4_4":[49,456,36,55,18,28,0.4],"leaf4_5":[87,456,50,45,25,22,0.4],"leaf3_5":[139,456,48,45,24,22,0.4],"leaf4_6":[189,456,59,34,29,17,0.4],"leaf3_6":[250,456,58,34,29,17,0.4],"leaf4_7":[310,456,46,48,23,24,0.4],"leaf5_0":[358,456,52,49,26,25,0.4],"leaf5_1":[412,456,48,45,24,22,0.4],"leaf5_2":[462,456,51,42,26,21,0.4],"leaf5_3":[515,456,45,41,22,20,0.4],"leaf5_4":[562,456,48,46,24,23,0.4],"leaf5_5":[612,456,45,41,23,20,0.4],"leaf5_6":[659,456,51,40,25,20,0.4],"leaf5_7":[712,456,46,44,23,22,0.4],"fence":[760,456,100,112,14,108,0.6],"tarp":[0,570,268,158,0,0,0.6],"bench":[270,570,155,137,78,123,0.6],"lamp":[427,570,66,196,33,177,0.6],"rock":[495,570,148,87,74,78,0.6],"stump":[645,570,162,100,81,90,0.6],"hedge":[809,570,73,82,36,73,0.6],"tree":[0,768,214,233,100,191,0.6],"bag":[216,768,96,131,48,123,0.5],"pile0":[314,768,61,40,30,29,0.7],"pile1":[377,768,67,36,34,26,0.7],"pile2":[446,768,85,46,43,33,0.7],"pile3":[533,768,89,52,44,38,0.7],"pile4":[624,768,115,60,57,43,0.7],"pile5":[741,768,140,71,70,51,0.7]};
+const atlas = new Image();
+let atlasReady = false;
+atlas.onload = () => { atlasReady = true; buildLawn(); };
+atlas.src = 'sprites/atlas.png';
+const GROUND_SIDES = [['#7a4827', '#523e24'], ['#824022', '#67301f'], ['#675b60', '#5a4d52'], ['#393034', '#2c252b']];
+const GROUND_FALLBACK = ['#8fae2c', '#c06a34', '#b9aeb0', '#6e6468'];
+const grounds = [0, 1, 2, 3].map(i => {
+  const img = new Image();
+  img.onload = () => { img.ready = true; buildLawn(); };
+  img.src = 'sprites/ground' + i + '.png';
+  return img;
+});
+function spr(name, x, y, s, flip = false, g = ctx) {
+  const r = SPR[name]; if (!r || !atlasReady) return;
+  const [sx, sy, w, h, ax, ay, f] = r, q = s / f;
+  if (flip) {
+    g.save(); g.translate(x, y); g.scale(-1, 1);
+    g.drawImage(atlas, sx, sy, w, h, -ax * q, -ay * q, w * q, h * q);
+    g.restore();
+  } else g.drawImage(atlas, sx, sy, w, h, x - ax * q, y - ay * q, w * q, h * q);
+}
+function rot8(a) { return ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8; }
+const DIRS = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+const PAD = 24, TOP = 150, SLAB = 26;
+const IW = (W + H) * C + PAD * 2, IH = TOP + (W + H) * S + SLAB + PAD;
+const OX = PAD + H * C, OY = TOP;
+function proj(x, y, z = 0) { return { sx: OX + (x - y) * C, sy: OY + (x + y) * S - z }; }
+function groundT(k) { ctx.setTransform(C * k, S * k, -C * k, S * k, OX * k, OY * k); }
+
+let scale = 1, dpr = 1;
+let state = 'menu';
+let level = 1, bagged = 0;
+let leaves = [], puffs = [], trees = [], beds = [], decor = [], tarp, player;
+let spawnAcc = 0, breeze = { x: 0, y: 0, a: 0, t: 0 };
+let celebrate = 0, onTarp = 0;
+let keys = new Set(), aim = { x: 0, y: 0 }, mouseDown = false;
+let lawnCanvas = null;
+let toastTimer = 0;
+
+try { bagged = +localStorage.getItem('leafday-bagged') || 0; } catch (e) {}
+
+function rand(a, b) { return a + Math.random() * (b - a); }
+
+function resize() {
+  const r = stage.getBoundingClientRect();
+  scale = Math.max(0.1, Math.min(r.width / IW, r.height / IH));
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.style.width = Math.floor(IW * scale) + 'px';
+  cv.style.height = Math.floor(IH * scale) + 'px';
+  cv.width = Math.floor(IW * scale * dpr);
+  cv.height = Math.floor(IH * scale * dpr);
+  buildLawn();
+}
+window.addEventListener('resize', resize);
+
+function buildLawn() {
+  lawnCanvas = document.createElement('canvas');
+  lawnCanvas.width = cv.width; lawnCanvas.height = cv.height;
+  const g = lawnCanvas.getContext('2d');
+  const k = scale * dpr;
+  g.setTransform(k, 0, 0, k, 0, 0);
+  const gi = (level - 1) % 4, gimg = grounds[gi];
+  const a = proj(0, H, 0), b = proj(W, H, 0), c = proj(W, 0, 0);
+  g.fillStyle = GROUND_SIDES[gi][0];
+  g.beginPath(); g.moveTo(a.sx, a.sy); g.lineTo(b.sx, b.sy); g.lineTo(b.sx, b.sy + SLAB); g.lineTo(a.sx, a.sy + SLAB); g.closePath(); g.fill();
+  g.fillStyle = GROUND_SIDES[gi][1];
+  g.beginPath(); g.moveTo(b.sx, b.sy); g.lineTo(c.sx, c.sy); g.lineTo(c.sx, c.sy + SLAB); g.lineTo(b.sx, b.sy + SLAB); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(30,18,8,.35)'; g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    g.beginPath(); g.moveTo(a.sx, a.sy + i * 6.5); g.lineTo(b.sx, b.sy + i * 6.5); g.lineTo(c.sx, c.sy + i * 6.5); g.stroke();
+  }
+  g.setTransform(C * k, S * k, -C * k, S * k, OX * k, OY * k);
+  g.fillStyle = GROUND_FALLBACK[gi];
+  if (gimg.ready) {
+    const pat = g.createPattern(gimg, 'repeat');
+    pat.setTransform(new DOMMatrix().scale(60 / 64));
+    g.fillStyle = pat;
+  }
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(40,60,20,.35)';
+  g.fillRect(0, 0, W, 6); g.fillRect(0, 0, 6, H);
+  g.setTransform(k, 0, 0, k, 0, 0);
+  drawFence(g, 0, H, 0, 0);
+  drawFence(g, 0, 0, W, 0);
+}
+
+function drawFence(g, x0, y0, x1, y1) {
+  if (atlasReady) {
+    const alongY = x0 === x1, span = alongY ? Math.abs(y1 - y0) : Math.abs(x1 - x0);
+    const n = Math.max(1, Math.round(span / 45)), L = span / n, s = L * C / 119;
+    for (let i = 0; i < n; i++) {
+      const p = alongY ? proj(x0, Math.min(y0, y1) + (i + 1) * L) : proj(Math.min(x0, x1) + (i + 1) * L, y0);
+      spr('fence', p.sx, p.sy, s, !alongY, g);
+    }
+    return;
+  }
+  const len = Math.hypot(x1 - x0, y1 - y0), n = Math.round(len / 22);
+  const top = 26;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, p = proj(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0);
+    g.fillStyle = i % 2 ? '#8a6238' : '#7a5532';
+    g.beginPath(); g.moveTo(p.sx - 4, p.sy); g.lineTo(p.sx - 4, p.sy - top + 3); g.lineTo(p.sx, p.sy - top - 1); g.lineTo(p.sx + 4, p.sy - top + 3); g.lineTo(p.sx + 4, p.sy); g.closePath(); g.fill();
+  }
+  g.strokeStyle = '#5e3f22'; g.lineWidth = 3;
+  for (const h of [8, 19]) {
+    const a = proj(x0, y0, h), b = proj(x1, y1, h);
+    g.beginPath(); g.moveTo(a.sx, a.sy); g.lineTo(b.sx, b.sy); g.stroke();
+  }
+}
+
+const LAYOUTS = [
+  { trees: [[.13, .17, 96], [.9, .86, 86], [.56, .09, 72]], beds: [], tarp: [.74, .47] },
+  { trees: [[.88, .16, 92], [.1, .84, 88], [.45, .92, 70]], beds: [], tarp: [.3, .5] },
+  { trees: [[.5, .14, 90], [.12, .8, 80], [.9, .7, 84]], beds: [], tarp: [.38, .62] },
+  { trees: [[.15, .2, 84], [.85, .2, 84], [.5, .88, 78]], beds: [], tarp: [.5, .48] },
+];
+
+function setupYard() {
+  const lay = LAYOUTS[(level - 1) % LAYOUTS.length];
+  trees = lay.trees.map(([x, y, r]) => ({
+    x: W * x, y: H * y, r,
+    hue: ['#b5481c', '#d0791f', '#a23a1f', '#c99a2a'][Math.floor(Math.random() * 4)],
+    blobs: Array.from({ length: 7 }, () => ({ dx: rand(-.45, .45) * r, dy: rand(-.45, .45) * r, r: rand(.45, .62) * r, ph: rand(0, 6) })),
+  }));
+  beds = lay.beds.map(([x, y, w, h]) => {
+    const b = { x: W * x, y: H * y, w: W * w, h: H * h };
+    b.flowers = Array.from({ length: Math.floor(b.w * b.h / 500) }, () => ({ x: rand(b.x + 6, b.x + b.w - 6), y: rand(b.y + 6, b.y + b.h - 6), c: ['#e75480', '#f5d547', '#b07de0', '#ffffff'][Math.floor(Math.random() * 4)] }));
+    return b;
+  });
+  const tw = 135, th = 135;
+  tarp = { x: W * lay.tarp[0] - tw / 2, y: H * lay.tarp[1] - th / 2, w: tw, h: th };
+  decor = [{ kind: 'bag', x: tarp.x + tarp.w + 22, y: tarp.y + 14, s: .32, r: 14 }];
+  const cand = [
+    { kind: 'bench', x: W * .3, y: FENCE + 40, s: .36, r: 34 },
+    { kind: 'lamp', x: FENCE + 30, y: H * .5, s: .55, r: 10 },
+    { kind: 'rock', x: W * .62, y: H - FENCE - 40, s: .3, r: 26 },
+    { kind: 'stump', x: W - FENCE - 45, y: FENCE + 50, s: .3, r: 26 },
+    { kind: 'hedge', x: W - FENCE - 35, y: H * .45, s: .5, r: 20 },
+  ];
+  for (const o of cand) {
+    if (trees.some(t => Math.hypot(t.x - o.x, t.y - o.y) < 70 + o.r)) continue;
+    if (inRect(o.x, o.y, tarp, 40 + o.r)) continue;
+    decor.push(o);
+  }
+  for (const t of trees) t.sc = 2.2 * t.r / 356;
+  if (!player) player = { x: W * .3, y: H * .5, dir: 0, walk: 0 };
+  leaves = leaves.filter(l => !inRect(l.x, l.y, tarp));
+  const n = Math.min(260, 110 + level * 15);
+  for (let i = 0; i < n; i++) {
+    let x, y;
+    do { x = rand(FENCE + 10, W - FENCE - 10); y = rand(FENCE + 10, H - FENCE - 10); } while (inRect(x, y, tarp, 30));
+    leaves.push(makeLeaf(x, y, i < n * .35 ? rand(30, 160) : 0));
+  }
+  celebrate = 0;
+  buildLawn();
+}
+
+function makeLeaf(x, y, z) {
+  return { x, y, z, t: Math.floor(Math.random() * 6), vx: 0, vy: 0, vz: 0, a: rand(0, Math.PI * 2), spin: 0, s: rand(7, 10.5), c: LEAF_COLORS[Math.floor(Math.random() * LEAF_COLORS.length)], sway: rand(0, 6), alpha: 1 };
+}
+
+function inRect(x, y, r, pad = 0) { return x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad; }
+
+function onTarpCount() {
+  let n = 0;
+  for (const l of leaves) if (l.z < 4 && inRect(l.x, l.y, tarp)) n++;
+  return n;
+}
+
+function toast(msg, secs = 3) {
+  toastEl.textContent = msg; toastEl.classList.remove('fade'); toastTimer = secs;
+}
+
+/* ---------- input ---------- */
+function toWorld(e) {
+  const r = cv.getBoundingClientRect();
+  const sx = (e.clientX - r.left) / r.width * IW, sy = (e.clientY - r.top) / r.height * IH + 14;
+  const u = (sx - OX) / C, v = (sy - OY) / S;
+  return { x: (u + v) / 2, y: (v - u) / 2 };
+}
+const KEY_CODES = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ArrowUp: 'arrowup', ArrowDown: 'arrowdown', ArrowLeft: 'arrowleft', ArrowRight: 'arrowright', Space: ' ' };
+window.addEventListener('keydown', e => {
+  const k = KEY_CODES[e.code];
+  if (k) { keys.add(k); if (state === 'play') e.preventDefault(); }
+  if (e.code === 'KeyM' && !e.repeat) toggleMusic();
+});
+window.addEventListener('keyup', e => { const k = KEY_CODES[e.code]; if (k) keys.delete(k); });
+cv.addEventListener('pointerdown', e => {
+  initAudio();
+  cv.setPointerCapture(e.pointerId);
+  aim = toWorld(e); mouseDown = true;
+});
+cv.addEventListener('pointermove', e => { aim = toWorld(e); });
+const endPtr = () => { mouseDown = false; };
+cv.addEventListener('pointerup', endPtr);
+cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('blur', () => { keys.clear(); mouseDown = false; });
+
+/* ---------- audio ---------- */
+let audio = null, musicOn = true, sfxOn = true;
+const SCALE = [146.83, 164.81, 185.0, 220.0, 246.94, 293.66, 329.63, 369.99, 440.0, 493.88, 587.33];
+const CHORDS = [[0, 3, 5], [1, 4, 6], [3, 5, 8], [2, 4, 7]];
+
+function initAudio() {
+  if (audio) { if (audio.ctx.state === 'suspended') audio.ctx.resume(); return; }
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const master = ac.createGain(); master.gain.value = .9; master.connect(ac.destination);
+    const noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+    const blowSrc = ac.createBufferSource(); blowSrc.buffer = noise; blowSrc.loop = true;
+    const blowLp = ac.createBiquadFilter(); blowLp.type = 'lowpass'; blowLp.frequency.value = 700; blowLp.Q.value = .4;
+    const blowG = ac.createGain(); blowG.gain.value = 0;
+    blowSrc.connect(blowLp).connect(blowG); blowSrc.start();
+    const hum = ac.createOscillator(); hum.type = 'triangle'; hum.frequency.value = 110;
+    const humG = ac.createGain(); humG.gain.value = 0;
+    hum.connect(humG); hum.start();
+
+    const sfx = ac.createGain(); sfx.gain.value = 1; sfx.connect(master);
+    blowG.connect(sfx); humG.connect(sfx);
+
+    const music = ac.createGain(); music.gain.value = .55; music.connect(master);
+    const delay = ac.createDelay(2); delay.delayTime.value = .48;
+    const fb = ac.createGain(); fb.gain.value = .38;
+    const dlp = ac.createBiquadFilter(); dlp.type = 'lowpass'; dlp.frequency.value = 1800;
+    delay.connect(dlp).connect(fb).connect(delay); dlp.connect(music);
+    const padBus = ac.createBiquadFilter(); padBus.type = 'lowpass'; padBus.frequency.value = 900; padBus.connect(music);
+
+    audio = { ctx: ac, noise, blowG, blowLp, humG, hum, sfx, music, delay, padBus, nextPad: 0, nextNote: 0, chord: 0 };
+    applyMix();
+  } catch (e) { audio = null; }
+}
+
+function applyMix() {
+  if (!audio) return;
+  const t = audio.ctx.currentTime;
+  audio.music.gain.setTargetAtTime(musicOn ? .55 : 0, t, .4);
+  audio.sfx.gain.setTargetAtTime(sfxOn ? 1 : 0, t, .1);
+}
+
+function setBlowSound(on) {
+  if (!audio) return;
+  const t = audio.ctx.currentTime;
+  audio.blowG.gain.setTargetAtTime(on ? .16 : 0, t, on ? .12 : .25);
+  audio.humG.gain.setTargetAtTime(on ? .02 : 0, t, .2);
+  audio.blowLp.frequency.setTargetAtTime(on ? 1100 : 500, t, .3);
+  audio.hum.frequency.setTargetAtTime(on ? 140 : 100, t, .3);
+}
+
+function pluck(freq, when, vol = .09, dur = 2.2) {
+  const ac = audio.ctx;
+  const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = freq;
+  const o2 = ac.createOscillator(); o2.type = 'triangle'; o2.frequency.value = freq * 2;
+  const g = ac.createGain(); g.gain.setValueAtTime(0, when);
+  g.gain.linearRampToValueAtTime(vol, when + .01);
+  g.gain.exponentialRampToValueAtTime(.0001, when + dur);
+  const g2 = ac.createGain(); g2.gain.value = .15;
+  o.connect(g); o2.connect(g2).connect(g);
+  g.connect(audio.music); g.connect(audio.delay);
+  o.start(when); o2.start(when); o.stop(when + dur + .05); o2.stop(when + dur + .05);
+}
+
+function pad(chordIdx, when, len) {
+  const ac = audio.ctx;
+  for (const i of CHORDS[chordIdx]) {
+    for (const det of [-4, 4]) {
+      const o = ac.createOscillator(); o.type = 'triangle';
+      o.frequency.value = SCALE[i] / 2; o.detune.value = det;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0, when);
+      g.gain.linearRampToValueAtTime(.028, when + len * .4);
+      g.gain.linearRampToValueAtTime(0, when + len + 1.5);
+      o.connect(g).connect(audio.padBus);
+      o.start(when); o.stop(when + len + 1.6);
+    }
+  }
+}
+
+function tickMusic() {
+  if (!audio || !musicOn || audio.ctx.state !== 'running') return;
+  const t = audio.ctx.currentTime;
+  if (t + .2 > audio.nextPad) {
+    const start = Math.max(t + .05, audio.nextPad);
+    audio.chord = (audio.chord + 1 + (Math.random() < .3 ? 1 : 0)) % CHORDS.length;
+    pad(audio.chord, start, 8);
+    audio.nextPad = start + 8;
+  }
+  if (t + .2 > audio.nextNote) {
+    const start = Math.max(t + .05, audio.nextNote);
+    const base = CHORDS[audio.chord];
+    const pool = [...base.map(i => i + 3), base[0] + 5, base[1] + 2].filter(i => i < SCALE.length);
+    if (Math.random() < .8) pluck(SCALE[pool[Math.floor(Math.random() * pool.length)]], start, rand(.05, .09));
+    audio.nextNote = start + [.75, 1.5, 1.5, 2.25, 3][Math.floor(Math.random() * 5)];
+  }
+}
+
+function rustle(intensity) {
+  if (!audio || !sfxOn) return;
+  const ac = audio.ctx, t = ac.currentTime;
+  const s = ac.createBufferSource(); s.buffer = audio.noise;
+  s.playbackRate.value = rand(.7, 1.4);
+  const hp = ac.createBiquadFilter(); hp.type = 'bandpass'; hp.frequency.value = rand(2500, 5000); hp.Q.value = 1.2;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(.05 * intensity, t + .005);
+  g.gain.exponentialRampToValueAtTime(.0001, t + rand(.05, .12));
+  s.connect(hp).connect(g).connect(audio.sfx);
+  s.start(t, rand(0, 1.5), .15);
+}
+
+function chime() {
+  if (!audio) return;
+  const t = audio.ctx.currentTime + .05;
+  [5, 7, 8, 10].forEach((i, n) => pluck(SCALE[i], t + n * .18, .11, 3));
+}
+
+function toggleMusic() {
+  musicOn = !musicOn; $('musicBtn').setAttribute('aria-pressed', musicOn); initAudio(); applyMix();
+}
+$('musicBtn').addEventListener('click', toggleMusic);
+$('sfxBtn').addEventListener('click', () => {
+  sfxOn = !sfxOn; $('sfxBtn').setAttribute('aria-pressed', sfxOn); initAudio(); applyMix();
+});
+
+/* ---------- update ---------- */
+let rustleAcc = 0;
+function update(dt) {
+  let mx = 0, my = 0;
+  if (keys.has('a') || keys.has('arrowleft')) mx--;
+  if (keys.has('d') || keys.has('arrowright')) mx++;
+  if (keys.has('w') || keys.has('arrowup')) my--;
+  if (keys.has('s') || keys.has('arrowdown')) my++;
+  const wx = mx + my, wy = my - mx;
+  const ml = Math.hypot(wx, wy);
+  if (ml > 0) {
+    player.x += wx / ml * 165 * dt; player.y += wy / ml * 165 * dt;
+    player.walk += dt * 10;
+  }
+  player.x = Math.max(FENCE + 6, Math.min(W - FENCE - 6, player.x));
+  player.y = Math.max(FENCE + 6, Math.min(H - FENCE - 6, player.y));
+  for (const t of trees) {
+    const dx = player.x - t.x, dy = player.y - t.y, d = Math.hypot(dx, dy) || 1;
+    if (d < 30) { player.x = t.x + dx / d * 30; player.y = t.y + dy / d * 30; }
+  }
+  for (const o of decor) {
+    const dx = player.x - o.x, dy = player.y - o.y, d = Math.hypot(dx, dy) || 1, m = o.r + 12;
+    if (d < m) { player.x = o.x + dx / d * m; player.y = o.y + dy / d * m; }
+  }
+  player.dir = Math.atan2(aim.y - player.y, aim.x - player.x);
+
+  const blowing = mouseDown || keys.has(' ');
+  player.blowing = blowing;
+  setBlowSound(blowing);
+
+  const dxn = Math.cos(player.dir), dyn = Math.sin(player.dir);
+  const nx = player.x + dxn * 30, ny = player.y + dyn * 30;
+
+  breeze.t += dt;
+  breeze.a += Math.sin(breeze.t * .13) * dt * .2;
+  const bs = 6 + 5 * Math.sin(breeze.t * .21);
+  breeze.x = Math.cos(breeze.a) * bs; breeze.y = Math.sin(breeze.a) * bs;
+
+  if (!celebrate && onTarp / Math.max(1, leaves.length) < .6) {
+    spawnAcc += dt * .35;
+    while (spawnAcc > 1) {
+      spawnAcc--;
+      const t = trees[Math.floor(Math.random() * trees.length)];
+      const a = rand(0, Math.PI * 2), r = rand(0, t.r * .8);
+      const x = Math.max(FENCE + 6, Math.min(W - FENCE - 6, t.x + Math.cos(a) * r));
+      const y = Math.max(FENCE + 6, Math.min(H - FENCE - 6, t.y + Math.sin(a) * r));
+      const l = makeLeaf(x, y, rand(.3, .6) * 389 * t.sc); if (Math.random() < .6) l.c = t.hue;
+      leaves.push(l);
+    }
+  }
+
+  let hits = 0;
+  for (const l of leaves) {
+    if (blowing) {
+      const dx = l.x - nx, dy = l.y - ny, d = Math.hypot(dx, dy);
+      if (d < BLOW_RANGE && d > 0.01) {
+        const cosA = (dx * dxn + dy * dyn) / d;
+        if (cosA > BLOW_CONE) {
+          const f = Math.pow(1 - d / BLOW_RANGE, .7) * 1500 * (0.6 + 0.4 * (cosA - BLOW_CONE) / (1 - BLOW_CONE));
+          l.vx += (dxn * f + dx / d * f * .25) * dt;
+          l.vy += (dyn * f + dy / d * f * .25) * dt;
+          l.vz += f * .045 * dt;
+          l.spin += (Math.random() - .5) * f * .02 * dt;
+          const wallPush = f * 1.7 * dt, lift = f * .05 * dt;
+          if (l.x < FENCE + 45) { l.vx += wallPush; l.vz += lift; }
+          if (l.x > W - FENCE - 45) { l.vx -= wallPush; l.vz += lift; }
+          if (l.y < FENCE + 45) { l.vy += wallPush; l.vz += lift; }
+          if (l.y > H - FENCE - 45) { l.vy -= wallPush; l.vz += lift; }
+          if (d < 140) hits++;
+        }
+      }
+    }
+    const air = l.z > 0;
+    if (air) {
+      l.vz -= 70 * dt; if (l.vz < -30) l.vz = -30;
+      l.sway += dt * 2.6;
+      l.vx += Math.cos(l.sway) * 16 * dt;
+    }
+    l.vx += breeze.x * dt * (air ? 1.5 : .3);
+    l.vy += breeze.y * dt * (air ? 1.5 : .3);
+    l.z += l.vz * dt;
+    if (l.z <= 0) { l.z = 0; l.vz = 0; }
+    let k = air ? .7 : 2.2;
+    if (!air) {
+      if (l.x < FENCE + 22) l.vx += 30 * dt;
+      if (l.x > W - FENCE - 22) l.vx -= 30 * dt;
+      if (l.y < FENCE + 22) l.vy += 30 * dt;
+      if (l.y > H - FENCE - 22) l.vy -= 30 * dt;
+      if (inRect(l.x, l.y, tarp)) k = 4.5;
+      else for (const b of beds) if (inRect(l.x, l.y, b)) { k = 6; break; }
+    }
+    const damp = Math.exp(-k * dt);
+    l.vx *= damp; l.vy *= damp; l.spin *= Math.exp(-2 * dt);
+    l.x += l.vx * dt; l.y += l.vy * dt;
+    l.a += l.spin * dt + Math.hypot(l.vx, l.vy) * .002 * (air ? 2 : 1);
+    if (l.x < FENCE + 4) { l.x = FENCE + 4; l.vx = Math.abs(l.vx) * .7; }
+    if (l.x > W - FENCE - 4) { l.x = W - FENCE - 4; l.vx = -Math.abs(l.vx) * .7; }
+    if (l.y < FENCE + 4) { l.y = FENCE + 4; l.vy = Math.abs(l.vy) * .7; }
+    if (l.y > H - FENCE - 4) { l.y = H - FENCE - 4; l.vy = -Math.abs(l.vy) * .7; }
+  }
+
+  rustleAcc += Math.min(14, hits * .25) * dt;
+  while (rustleAcc > 1) { rustleAcc--; rustle(Math.min(1, .4 + hits / 40)); }
+
+  if (blowing && puffs.length < 140) {
+    for (let i = 0; i < 2; i++) {
+      const a = player.dir + rand(-.35, .35), s = rand(240, 380);
+      puffs.push({ x: nx, y: ny, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(.35, .6), max: .6, r: rand(3, 6) });
+    }
+  }
+  for (const p of puffs) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .93; p.vy *= .93; p.life -= dt; p.r += dt * 18; }
+  puffs = puffs.filter(p => p.life > 0);
+
+  const on = onTarpCount(), total = leaves.length;
+  onTarp = on;
+  const clean = total ? on / total : 1;
+  if (!celebrate && clean >= CLEAN_AT) {
+    celebrate = 3.5;
+    chime();
+    toast('Yard ' + level + ' is clear. Bagging the tarp…', 3.4);
+  }
+  if (celebrate) {
+    celebrate -= dt;
+    for (const l of leaves) if (inRect(l.x, l.y, tarp)) l.alpha = Math.max(0, Math.min(l.alpha, celebrate / 2));
+    if (celebrate <= 0) {
+      const n = leaves.filter(l => inRect(l.x, l.y, tarp)).length;
+      bagged += n;
+      try { localStorage.setItem('leafday-bagged', bagged); } catch (e) {}
+      level++;
+      setupYard();
+      toast('Yard ' + level + '. More leaves on the way.', 3);
+    }
+  }
+
+  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.classList.add('fade'); }
+  updateHud(clean);
+}
+
+function updateHud(clean) {
+  $('hLevel').textContent = level;
+  $('hClean').textContent = Math.floor(clean * 100) + '%';
+  $('cleanBar').style.width = Math.min(100, clean / CLEAN_AT * 100).toFixed(1) + '%';
+  $('cleanBar').style.background = clean >= CLEAN_AT ? 'var(--good)' : 'var(--leaf)';
+  $('hBagged').textContent = bagged.toLocaleString();
+}
+
+/* ---------- draw ---------- */
+let clock = 0;
+function draw(dt) {
+  clock += dt;
+  const k = scale * dpr;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (lawnCanvas) ctx.drawImage(lawnCanvas, 0, 0);
+  if (!tarp) return;
+  groundT(k);
+
+  for (const t of trees) {
+    ctx.fillStyle = 'rgba(20,40,15,.3)';
+    ctx.beginPath(); ctx.ellipse(t.x + t.r * .35, t.y + t.r * .1, t.r * .9, t.r * .75, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  for (const b of beds) {
+    ctx.fillStyle = '#4a2f1c'; roundRect(b.x, b.y, b.w, b.h, 10); ctx.fill();
+    ctx.strokeStyle = '#8a8478'; ctx.lineWidth = 3; ctx.stroke();
+    for (const f of b.flowers) {
+      ctx.fillStyle = '#2f6b2a'; ctx.beginPath(); ctx.arc(f.x, f.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = f.c; ctx.beginPath(); ctx.arc(f.x, f.y, 2.4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  drawTarp(k);
+  groundT(k);
+
+  if (state === 'play') {
+    ctx.strokeStyle = player.blowing ? 'rgba(255,240,200,.6)' : 'rgba(255,255,255,.3)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(aim.x, aim.y, 12, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  for (const l of leaves) if (l.z <= 0) {
+    const p = proj(l.x, l.y);
+    ctx.setTransform(k, 0, 0, k * .62, p.sx * k, p.sy * k);
+    ctx.globalAlpha = l.alpha; spr('leaf' + l.t + '_' + rot8(l.a), 0, 0, l.s * .022); ctx.globalAlpha = 1;
+  }
+  groundT(k);
+  ctx.fillStyle = 'rgba(0,0,0,.16)';
+  for (const l of leaves) if (l.z > 0) {
+    ctx.beginPath(); ctx.arc(l.x, l.y, l.s * .8, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(0,0,0,.25)';
+  ctx.beginPath(); ctx.ellipse(player.x + 4, player.y + 4, 15, 13, 0, 0, Math.PI * 2); ctx.fill();
+
+  const items = [];
+  for (const t of trees) items.push({ d: t.x + t.y, f: () => drawTree(t, k) });
+  items.push({ d: player.x + player.y, f: () => drawPlayer(k) });
+  for (const o of decor) items.push({ d: o.x + o.y, f: () => { ctx.setTransform(k, 0, 0, k, 0, 0); const p = proj(o.x, o.y); spr(o.kind, p.sx, p.sy, o.s); } });
+  const pileIdx = onTarp < 4 ? -1 : Math.min(5, Math.floor(onTarp / Math.max(1, leaves.length * CLEAN_AT) * 6));
+  if (pileIdx >= 0) {
+    const cx = tarp.x + tarp.w / 2, cy = tarp.y + tarp.h / 2;
+    items.push({ d: cx + cy - 30, f: () => { ctx.setTransform(k, 0, 0, k, 0, 0); const p = proj(cx, cy); ctx.globalAlpha = celebrate ? Math.max(0, celebrate / 2) : 1; spr('pile' + pileIdx, p.sx, p.sy, .75); ctx.globalAlpha = 1; } });
+  }
+  for (const l of leaves) if (l.z > 0) items.push({ d: l.x + l.y, f: () => drawAirLeaf(l, k) });
+  for (const p of puffs) items.push({ d: p.x + p.y, f: () => {
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    const q = proj(p.x, p.y, 16);
+    ctx.fillStyle = 'rgba(235,245,255,' + (p.life / p.max * .3).toFixed(3) + ')';
+    ctx.beginPath(); ctx.ellipse(q.sx, q.sy, p.r * 1.1, p.r * .75, 0, 0, Math.PI * 2); ctx.fill();
+  } });
+  items.sort((a, b) => a.d - b.d);
+  for (const it of items) it.f();
+
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  ctx.globalAlpha = .8;
+  drawFence(ctx, 0, H, W, H);
+  drawFence(ctx, W, H, W, 0);
+  ctx.globalAlpha = 1;
+  leaves = leaves.filter(l => l.alpha > 0 || !celebrate);
+}
+
+function drawTree(t, k) {
+  const p = proj(t.x, t.y, 0), s = t.sc;
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  const pp = proj(player.x, player.y, 0);
+  const behind = player.x + player.y < t.x + t.y && Math.abs(pp.sx - p.sx) < 180 * s && pp.sy < p.sy && pp.sy > p.sy - 330 * s;
+  ctx.globalAlpha = behind ? .45 : 1;
+  const sway = Math.sin(clock * .7 + t.x) * .012;
+  ctx.translate(p.sx, p.sy); ctx.transform(1, 0, sway, 1, 0, 0); ctx.translate(-p.sx, -p.sy);
+  spr('tree', p.sx, p.sy, s);
+  ctx.globalAlpha = 1;
+}
+
+function drawAirLeaf(l, k) {
+  const p = proj(l.x, l.y, l.z);
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  ctx.globalAlpha = l.alpha;
+  spr('leaf' + l.t + '_' + rot8(l.a + l.sway * 1.3), p.sx, p.sy, l.s * .022);
+  ctx.globalAlpha = 1;
+}
+
+function drawTarp(k) {
+  const r = SPR.tarp;
+  if (!atlasReady) {
+    groundT(k); ctx.fillStyle = '#4f7a3a'; ctx.fillRect(tarp.x, tarp.y, tarp.w, tarp.h);
+    return;
+  }
+  const f = r[6];
+  const s0 = [241 * f, 5 * f], s1 = [441 * f, 116.5 * f], s2 = [5 * f, 137 * f];
+  const d0 = proj(tarp.x, tarp.y), d1 = proj(tarp.x + tarp.w, tarp.y), d2 = proj(tarp.x, tarp.y + tarp.h);
+  const u1 = [s1[0] - s0[0], s1[1] - s0[1]], u2 = [s2[0] - s0[0], s2[1] - s0[1]];
+  const v1 = [d1.sx - d0.sx, d1.sy - d0.sy], v2 = [d2.sx - d0.sx, d2.sy - d0.sy];
+  const det = u1[0] * u2[1] - u2[0] * u1[1];
+  const i00 = u2[1] / det, i01 = -u2[0] / det, i10 = -u1[1] / det, i11 = u1[0] / det;
+  const a = v1[0] * i00 + v2[0] * i10, c = v1[0] * i01 + v2[0] * i11;
+  const b = v1[1] * i00 + v2[1] * i10, d = v1[1] * i01 + v2[1] * i11;
+  const e = d0.sx - (a * s0[0] + c * s0[1]), g = d0.sy - (b * s0[0] + d * s0[1]);
+  ctx.setTransform(k * a, k * b, k * c, k * d, k * e, k * g);
+  ctx.drawImage(atlas, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]);
+}
+
+function leafShape(l) {
+  ctx.globalAlpha = l.alpha;
+  const z = l.s;
+  ctx.fillStyle = l.c;
+  ctx.beginPath(); ctx.moveTo(-z, 0);
+  ctx.quadraticCurveTo(0, -z * .7, z, 0);
+  ctx.quadraticCurveTo(0, z * .7, -z, 0); ctx.fill();
+  ctx.strokeStyle = 'rgba(60,20,5,.45)'; ctx.lineWidth = .8;
+  ctx.beginPath(); ctx.moveTo(-z * 1.25, 0); ctx.lineTo(z * .8, 0); ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function drawPlayer(k) {
+  const pl = player;
+  const P = proj(pl.x, pl.y, 0);
+  const moving = keys.size > 0 && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].some(x => keys.has(x));
+  const N = proj(pl.x + Math.cos(pl.dir) * 30, pl.y + Math.sin(pl.dir) * 30, 0);
+  let dir = DIRS[rot8(Math.atan2(N.sy - P.sy, N.sx - P.sx))], flip = false;
+  if (dir === 'NE') { dir = 'NW'; flip = true; }
+  if (dir === 'SW') { dir = 'SE'; flip = true; }
+  const frame = moving ? Math.floor(pl.walk / (Math.PI / 2)) % 4 : 0;
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  spr('p_' + dir + '_' + frame, P.sx, P.sy, .6, flip);
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+/* ---------- flow ---------- */
+function menu() {
+  card.innerHTML = `<h1>Leaf Day</h1>
+    <p>A slow Saturday. The maples are letting go, a light breeze is moving through, and there's nowhere you need to be. Blow the leaves onto the tarp.</p>
+    <div class="keys"><kbd>W A S D</kbd><span>Walk</span><kbd>Mouse</kbd><span>Aim the nozzle</span><kbd>Click / Space</kbd><span>Blow (hold)</span><kbd>M</kbd><span>Music on or off</span></div>
+    <p class="small">No timer, no score to beat. Get the lawn ${Math.round(CLEAN_AT * 100)}% clear and the tarp gets bagged, then the next yard starts.${bagged ? ' Leaves bagged so far: ' + bagged.toLocaleString() + '.' : ''}</p>
+    <button class="btn" id="go" type="button">Head outside</button>`;
+  overlay.hidden = false;
+  $('go').focus({ preventScroll: true });
+  $('go').onclick = () => { initAudio(); overlay.hidden = true; state = 'play'; toast('Yard 1. Take your time.', 3); };
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.033, (now - last) / 1000); last = now;
+  if (state === 'play') update(dt);
+  tickMusic();
+  draw(dt);
+  requestAnimationFrame(frame);
+}
+
+resize();
+setupYard();
+updateHud(0);
+menu();
+requestAnimationFrame(frame);
+})();
+</script>
